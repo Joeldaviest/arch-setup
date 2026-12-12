@@ -4,10 +4,7 @@ vscodium-bin
 oh-my-zsh-git
 localsend-bin
 ufw-docker
-xpadneo-dkms
 ttf-ia-writer
 yaru-icon-theme
-protonplus
 waybar-module-music-git
 cloudflare-warp-bin
-jdownloader2

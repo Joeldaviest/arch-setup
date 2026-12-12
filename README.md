@@ -6,6 +6,9 @@ own setup scripts, desktop utilities, configuration, and upgrade workflow.
 
 ## Prerequisites
 
+New machine? Follow [INSTALL.md](INSTALL.md) to install Arch with
+`archinstall` in the layout this setup expects, then come back here.
+
 - Bootable x86-64 vanilla Arch Linux
 - A non-root user in `wheel`, with `sudo` configured
 - Working internet access
@@ -26,6 +29,114 @@ during the installation work.
 ./setup.sh --dry-run
 ./setup.sh
 ```
+
+### Desktop and laptop profiles
+
+The first `./setup.sh` asks whether the machine is a desktop or a laptop. The
+default comes from battery detection. The choice is saved in
+`~/.local/state/arch-setup/profile`, so later runs and `./upgrade.sh` do not
+ask again. Pass `--profile desktop|laptop` to change it, for example
+`./setup.sh --dry-run --profile laptop`. Without a terminal, setup uses the
+detected profile.
+
+Everything laptop-only lives in `laptop/` and `scripts/configure-laptop.sh`.
+
+- **Packages** (`laptop/packages.txt` and `scripts/lib/hardware.sh`):
+  - `sof-firmware` (Intel audio DSPs) and `iw`.
+  - Intel laptops: `thermald`, except on ThinkPads that use DYTC lap mode.
+  - Intel Alder Lake and newer: `intel-lpmd`.
+  - All Intel GPUs: `intel-media-driver` with oneVPL, or `libva-intel-driver`
+    for older GMA graphics.
+- **Dotfiles** (`laptop/dotfiles/laptop`): linked with Stow only on laptops,
+  and unlinked when the profile is desktop.
+  - `~/.config/hypr/laptop.lua`: lid binds, natural scrolling, a 3-finger
+    workspace swipe and TrackPoint acceleration.
+- **Lid and external displays** (`clamshell`):
+  - Closing the lid without an external display locks the screen at once.
+  - Closing it while an external display is in use turns the internal panel
+    off and keeps the laptop awake. This also works for USB-C displays that
+    logind does not count as docked.
+  - A hotplug watcher re-checks the displays, including when you log in with
+    the lid already closed.
+  - On AC a closed lid never suspends (`laptop/system/logind.conf`).
+- **Low battery** (`battery-monitor`): one "Time to recharge!" warning at 10%
+  while discharging. It warns again only after the level is back above 10%.
+- **Charge limit** (`battery-limit`, through UPower): charging resumes below
+  75% and stops at 80%.
+  - `battery-limit once` charges to 100% once. The limit comes back after the
+    top-up or when you unplug.
+  - Middle-click the Waybar battery to toggle the limit.
+- **Wi-Fi power saving** (`laptop/system/wifi-powersave`): on battery only,
+  and only on radios that are known to stay stable with it. Intel Wi-Fi 7 and
+  unverified Realtek, MediaTek and Broadcom cards stay off.
+- **Hibernation** (`laptop/hibernation.sh`):
+  - Setup asks before using RAM-sized disk space for a swapfile in a `/swap`
+    Btrfs subvolume. The answer is saved in
+    `~/.local/state/arch-setup/hibernation`; delete that file to be asked
+    again.
+  - It adds the resume parameters and the initramfs hook. On s2idle laptops
+    it also adds `rtc_cmos.use_acpi_alarm=1`, so the machine wakes up to
+    hibernate.
+  - On battery, closing the lid and the idle timeout suspend, then hibernate
+    after 90 minutes. The power menu shows Hibernate.
+- **Sleep battery drain**: a system-sleep hook records the drain and the S0ix
+  residency of every suspend. View them with `sleep-stats`.
+- **Fingerprint**: when a reader exists, sudo and polkit accept a fingerprint.
+  The fingerprint step is skipped while the lid is closed, and fprintd is
+  restarted after resume. Enroll a finger with `fprintd-enroll`.
+- **Wi-Fi country**: the regulatory domain is set from the timezone.
+- Reboot once after the first laptop setup, so the lid, sleep and kernel
+  changes take effect.
+
+### Home and work
+
+After desktop/laptop, setup asks whether the machine is for **home** or
+**work** (default: home). The answer is saved in
+`~/.local/state/arch-setup/usage`. Pass `--usage home|work` to change it, for
+example `./setup.sh --dry-run --usage work`.
+
+Work machines skip everything in `home/`:
+
+- **Gaming** (`home/packages.txt`, `home/multilib.txt`, `home/aur.txt`): Steam,
+  Lutris, Wine, gamescope, gamemode, MangoHud and its config, ProtonPlus,
+  umu-launcher, and the xpadneo Xbox controller driver. The multilib
+  repository and 32-bit graphics drivers are not enabled.
+- **Media and downloads**: the Navidrome music server, its launcher and the
+  Super+Shift+M binding (`scripts/configure-home.sh`,
+  `home/dotfiles/home/.config/hypr/home.lua`), Transmission, JDownloader2 and
+  yt-dlp.
+
+Switching from home to work stops installing these and unlinks the home
+dotfiles. Packages that are already installed stay; remove them with
+`sudo pacman -Rns` if you want them gone.
+
+Model-specific fixes are keyed on DMI tags from `scripts/lib/hardware.sh`:
+
+- Framework (`laptop/models/framework.sh`):
+  - `framework_tool` (`framework-system`) and `qmk-hid` are installed.
+  - Framework 16: the keyboard can be used with `qmk_hid` without sudo.
+  - Framework 13 12th Gen: `hid_sensor_hub` is blacklisted so the brightness
+    keys work. The ambient light sensor stops working.
+  - Framework 13 AMD: the internal microphones are enabled. This needs a
+    running desktop session.
+- Intel (`laptop/models/intel.sh`):
+  - Enables `intel-lpmd`.
+  - Lunar Lake, Arrow Lake-H, Panther Lake and Wildcat Lake: all cores stay
+    available for 25 s after wake.
+  - Meteor Lake: a tuned `intel-lpmd` config is used.
+  - Panther Lake: `fred=on` is added to the kernel command line.
+- Dell XPS (`laptop/models/dell-xps.sh`):
+  - Wi-Fi 7 is disabled on Intel BE200/BE211 cards, because the iwlwifi
+    driver's Wi-Fi 7 rate drops to its lowest.
+  - XPS 13 (DX13260): text is scaled down slightly.
+  - The haptic touchpad and IPU7 camera drivers are only in omarchy's own
+    package repository, so they are not set up.
+- ThinkPad:
+  - The TrackPoint uses adaptive acceleration (`laptop.lua`).
+  - `thermald` is skipped where Lenovo's DYTC lap mode manages heat.
+  - Older Validity fingerprint readers (06cb:009a, 138a:0097) need the AUR
+    package `python-validity`. Install it by hand, because it conflicts with
+    `fprintd`.
 
 To pull repository changes onto an already-set-up machine and re-apply them:
 
@@ -140,9 +251,9 @@ until the VM has booted successfully once; pass `--force` to override.
 
 ## Package policy
 
-`packages/official.txt` is installed with pacman. `packages/multilib.txt`
+`packages/official.txt` is installed with pacman. `home/multilib.txt`
 contains official packages that require Arch's disabled-by-default multilib
-repository; setup enables it before installation. `packages/aur.txt` is
+repository; setup enables it before installation, on home machines only. `packages/aur.txt` is
 installed with `yay`, bootstrapped from the AUR when necessary. Packages in
 `packages/aur-preinstall.txt` are installed in an earlier AUR transaction when
 they provide a dependency that yay would otherwise resolve to a conflicting

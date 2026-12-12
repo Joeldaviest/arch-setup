@@ -1,0 +1,11 @@
+# Laptop profile. Adapted from omarchy (MIT): etc/udev/rules.d/99-omarchy-wifi-powersave.rules
+# Toggle Wi-Fi power save on verified low-latency radios when switching between
+# AC and battery power. Invokes auto so multi-port USB-C supplies evaluate all
+# power supplies together rather than trusting a single event. iwd has no
+# connection hook, so a Wi-Fi interface appearing is handled here too.
+ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains|USB*", \
+  TEST=="/usr/local/bin/arch-setup-wifi-powersave", \
+  RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/arch-setup-wifi-powersave auto"
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wl*", \
+  TEST=="/usr/local/bin/arch-setup-wifi-powersave", \
+  RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/arch-setup-wifi-powersave auto %k"

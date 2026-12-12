@@ -107,6 +107,29 @@ for package_dir in "$SETUP_ROOT"/dotfiles/*; do
   stow --no-folding --restow --dir="$SETUP_ROOT/dotfiles" --target="$HOME" "$(basename "$package_dir")"
 done
 
+# Laptop-only dotfiles live outside dotfiles/ so desktop runs never link them.
+# Unset when this script runs on its own: leave the current links alone.
+case ${SETUP_PROFILE:-} in
+  laptop)
+    note "Linking laptop profile dotfiles"
+    stow --no-folding --restow --dir="$SETUP_ROOT/laptop/dotfiles" --target="$HOME" laptop
+    ;;
+  desktop)
+    stow --delete --dir="$SETUP_ROOT/laptop/dotfiles" --target="$HOME" laptop
+    ;;
+esac
+
+# Home-only dotfiles (MangoHud, Navidrome bind) live in home/dotfiles the same way.
+case ${SETUP_USAGE:-} in
+  home)
+    note "Linking home use dotfiles"
+    stow --no-folding --restow --dir="$SETUP_ROOT/home/dotfiles" --target="$HOME" home
+    ;;
+  work)
+    stow --delete --dir="$SETUP_ROOT/home/dotfiles" --target="$HOME" home
+    ;;
+esac
+
 if pgrep -x swaync >/dev/null 2>&1; then
   note "Reloading SwayNC configuration"
   swaync-client --reload-config || true

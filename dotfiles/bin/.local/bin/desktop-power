@@ -11,14 +11,17 @@ idle_suspend() {
   local supply type scope status
 
   for supply in "$power_supply_dir"/*; do
-    [[ -r $supply/type && -r $supply/scope && -r $supply/status ]] || continue
+    [[ -r $supply/type && -r $supply/status ]] || continue
     read -r type <"$supply/type"
-    read -r scope <"$supply/scope"
     read -r status <"$supply/status"
-    # Device-scoped batteries include wireless mice and keyboards. Only a
-    # discharging system battery proves this is an unplugged laptop.
-    if [[ $type == Battery && $scope == System && $status == Discharging ]]; then
-      systemctl suspend
+    # ACPI laptop batteries have no scope attribute; wireless mice and
+    # keyboards report scope=Device. Only a discharging system battery proves
+    # this is an unplugged laptop.
+    scope=System
+    [[ -r $supply/scope ]] && read -r scope <"$supply/scope"
+    if [[ $type == Battery && $scope != Device && $status == Discharging ]]; then
+      # Hibernates later where the laptop profile set hibernation up.
+      systemctl suspend-then-hibernate 2>/dev/null || systemctl suspend
       return
     fi
   done
@@ -26,7 +29,10 @@ idle_suspend() {
 
 action=${1:-menu}
 if [[ $action == "menu" ]]; then
-  action=$(printf '%s\n' Lock Suspend Logout Reboot Shutdown Firmware | gum choose --header 'Power') || exit 0
+  actions=(Lock Suspend)
+  [[ $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>/dev/null) == 's "yes"' ]] && actions+=(Hibernate)
+  actions+=(Logout Reboot Shutdown Firmware)
+  action=$(printf '%s\n' "${actions[@]}" | gum choose --header 'Power') || exit 0
   action=${action,,}
 fi
 
@@ -47,10 +53,11 @@ case $action in
     keyboard-brightness restore
     ;;
   suspend) systemctl suspend ;;
+  hibernate) systemctl hibernate ;;
   idle-suspend) idle_suspend ;;
   logout) close_windows; uwsm stop ;;
   reboot) close_windows; systemctl reboot ;;
   shutdown|poweroff) close_windows; systemctl poweroff ;;
   firmware) setsid -f tui-launch --size 100x30 desktop-firmware update </dev/null >/dev/null 2>&1 ;;
-  *) echo "Usage: desktop-power [menu|lock|wake|suspend|idle-suspend|logout|reboot|shutdown|firmware]" >&2; exit 2 ;;
+  *) echo "Usage: desktop-power [menu|lock|wake|suspend|hibernate|idle-suspend|logout|reboot|shutdown|firmware]" >&2; exit 2 ;;
 esac

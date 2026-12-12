@@ -80,7 +80,6 @@ ffmpegthumbnailer
 imagemagick
 imv
 mpv
-yt-dlp
 
 # Applications
 firefox
@@ -91,7 +90,6 @@ nautilus-python
 gnome-disk-utility
 sushi
 nwg-displays
-transmission-gtk
 
 # Shell and terminal tools
 zsh
@@ -144,16 +142,7 @@ pciutils
 usbutils
 libnotify
 
-# Gaming
-lutris
-gamescope
-wine-staging
-wine-mono
-wine-gecko
-winetricks
-gamemode
-mangohud
-python-protobuf
+# Graphics and scheduling (gaming packages live in home/packages.txt)
 mesa
 scx-scheds
 

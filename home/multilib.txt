@@ -1,0 +1,7 @@
+# Home use only: Steam and 32-bit gaming libraries from Arch's multilib repository,
+# which setup enables only for home machines.
+steam
+lib32-mesa
+umu-launcher
+lib32-gamemode
+lib32-mangohud

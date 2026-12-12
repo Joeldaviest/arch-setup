@@ -1,0 +1,4 @@
+# Home use only (./setup.sh --usage home); AUR packages installed by yay.
+protonplus
+xpadneo-dkms  # Xbox wireless controllers; loaded via /etc/modules-load.d/xpadneo.conf
+jdownloader2

@@ -1,0 +1,88 @@
+#!/bin/bash
+# Low-battery warning and charge-limit top-up re-arm for the laptop profile.
+# Started from laptop.lua; driven by `upower --monitor` with a 30 s backstop.
+# --once runs a single check (used by tests).
+# Adapted from omarchy (MIT): shell/plugins/services/battery/{Service.qml,BatteryModel.js}
+set -uo pipefail
+
+threshold=10
+power_supply_dir=${ARCH_SETUP_POWER_SUPPLY_DIR:-/sys/class/power_supply}
+state_dir=${ARCH_SETUP_BATTERY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/arch-setup/battery}
+notified_file=$state_dir/low-notified
+once_file=$state_dir/top-up-once
+power_file=$state_dir/last-power-source
+
+system_battery() {
+  local supply type scope
+  for supply in "$power_supply_dir"/*; do
+    [[ -r $supply/type && -r $supply/capacity ]] || continue
+    read -r type <"$supply/type"
+    scope=System
+    [[ -r $supply/scope ]] && read -r scope <"$supply/scope"
+    # Device-scoped batteries are wireless mice and keyboards.
+    if [[ $type == Battery && $scope != Device ]]; then
+      printf '%s\n' "$supply"
+      return 0
+    fi
+  done
+  return 1
+}
+
+on_battery() {
+  local supply type scope
+  for supply in "$power_supply_dir"/*; do
+    [[ -r $supply/type && -r $supply/online ]] || continue
+    read -r type <"$supply/type"
+    scope=System
+    [[ -r $supply/scope ]] && read -r scope <"$supply/scope"
+    [[ $scope != Device && ($type == Mains || $type == USB*) && $(<"$supply/online") == 1 ]] && return 1
+  done
+  return 0
+}
+
+check() {
+  local battery level status notified=false low=false source last_source=""
+  battery=$(system_battery) || return 0
+  read -r level <"$battery/capacity"
+  read -r status <"$battery/status"
+  [[ $level =~ ^[0-9]+$ ]] || return 0
+  mkdir -p "$state_dir"
+  [[ -f $notified_file ]] && notified=true
+
+  # Warn once per discharge below the threshold; re-arm once the level is back above it.
+  [[ $status == Discharging ]] && ((level <= threshold)) && low=true
+  if [[ $low == true && $notified == false ]]; then
+    notify-send -u normal -i battery-caution -t 30000 "Time to recharge!" "Battery is down to ${level}%"
+  fi
+  if ((level <= threshold)) && [[ $notified == true || $low == true ]]; then
+    touch "$notified_file"
+  else
+    rm -f "$notified_file"
+  fi
+
+  # A one-time top-up (battery-limit once) ends when the battery is full on AC,
+  # or when the charger is unplugged (re-checked after 2 s so USB-C PD role
+  # renegotiation does not end the top-up early).
+  on_battery && source=battery || source=ac
+  [[ -r $power_file ]] && read -r last_source <"$power_file"
+  printf '%s\n' "$source" >"$power_file"
+  [[ -f $once_file ]] || return 0
+  if [[ $source == battery && $last_source == ac ]]; then
+    sleep "${ARCH_SETUP_REARM_DEBOUNCE:-2}"
+    on_battery && battery-limit on >/dev/null
+  elif [[ $source == ac && ($status == Full || $level -ge 100) ]]; then
+    battery-limit on >/dev/null
+  fi
+}
+
+system_battery >/dev/null || exit 0
+if [[ ${1:-} == --once ]]; then
+  check
+  exit 0
+fi
+
+exec 3< <(upower --monitor 2>/dev/null)
+while :; do
+  check
+  read -r -t 30 -u 3 _ || { (($? > 128)) || sleep 30; }
+done

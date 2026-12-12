@@ -1,0 +1,3 @@
+# Laptop profile only (./setup.sh --profile laptop)
+sof-firmware  # Intel audio DSP firmware; without it most Intel laptops only show "Dummy Output"
+iw  # Wi-Fi power saving on battery (laptop/system/wifi-powersave)

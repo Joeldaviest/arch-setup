@@ -66,3 +66,79 @@ write_limine_zen_default() {
     { print }
   ' "$source" >"$destination"
 }
+
+# UEFI Limine prefers a config beside its executable, while BIOS and older UEFI
+# installations commonly use one of the /boot locations.
+limine_config_paths() {
+  printf '%s\n' \
+    /boot/EFI/limine/limine.conf \
+    /boot/EFI/BOOT/limine.conf \
+    /boot/limine/limine.conf \
+    /boot/limine.conf
+}
+
+# Append each "key=value" parameter whose key is missing to every Limine
+# cmdline line. Lines that already carry the key keep their value.
+add_limine_cmdline_params() {
+  local source=$1
+  local destination=$2
+  local params=$3
+
+  awk -v params="$params" -v every_line="${4:-0}" '
+    BEGIN { count = split(params, wanted, " ") }
+    every_line == 1 || /^[[:space:]]*(kernel_)?cmdline[[:space:]]*:/ {
+      line = $0
+      sub(/[[:space:]]+$/, "", line)
+      for (i = 1; i <= count; i++) {
+        key = wanted[i]
+        sub(/=.*/, "", key)
+        if (index(" " line " ", " " key "=") == 0 && index(line, ":" key "=") == 0) line = line " " wanted[i]
+      }
+      print line
+      next
+    }
+    { print }
+  ' "$source" >"$destination"
+}
+
+# Add parameters to /etc/kernel/cmdline (read by limine-entry-tool) and to every
+# existing Limine config. Sets KERNEL_PARAMS_CHANGED=true when anything changed;
+# the caller rebuilds once with rebuild_boot_images.
+KERNEL_PARAMS_CHANGED=false
+ensure_kernel_params() {
+  local params=$1 source output config
+  source=$(mktemp)
+  output=$(mktemp)
+
+  if [[ -f /etc/kernel/cmdline ]]; then
+    add_limine_cmdline_params /etc/kernel/cmdline "$output" "$params" 1
+    if ! cmp -s /etc/kernel/cmdline "$output"; then
+      note "Adding kernel parameters to /etc/kernel/cmdline: $params"
+      sudo install -m644 "$output" /etc/kernel/cmdline
+      KERNEL_PARAMS_CHANGED=true
+    fi
+  fi
+
+  while IFS= read -r config <&3; do
+    sudo test -f "$config" || continue
+    sudo cat "$config" >"$source"
+    add_limine_cmdline_params "$source" "$output" "$params"
+    cmp -s "$source" "$output" && continue
+    note "Adding kernel parameters to $config: $params"
+    sudo test -e "$config.arch-setup.bak" || sudo cp -a "$config" "$config.arch-setup.bak"
+    sudo install -m "$(sudo stat -c '%a' "$config")" "$output" "$config"
+    KERNEL_PARAMS_CHANGED=true
+  done 3< <(limine_config_paths)
+
+  rm -f "$source" "$output"
+}
+
+# limine-update regenerates the initramfs and the entries from /etc/kernel/cmdline.
+rebuild_boot_images() {
+  if command_exists limine-update; then
+    sudo limine-update
+  else
+    note "Rebuilding initramfs images"
+    sudo mkinitcpio -P
+  fi
+}

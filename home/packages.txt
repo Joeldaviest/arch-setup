@@ -1,0 +1,16 @@
+# Home use only (./setup.sh --usage home); work machines skip these.
+
+# Gaming
+lutris
+gamescope
+wine-staging
+wine-mono
+wine-gecko
+winetricks
+gamemode
+mangohud
+python-protobuf
+
+# Media and downloads
+transmission-gtk
+yt-dlp

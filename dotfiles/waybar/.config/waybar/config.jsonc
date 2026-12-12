@@ -122,6 +122,7 @@
     "format-icons": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"],
     "on-click": "power-profile-cycle",
     "on-click-right": "desktop-power menu",
+    "on-click-middle": "battery-limit toggle",
     "states": {"warning": 20, "critical": 10}
   },
   "bluetooth": {

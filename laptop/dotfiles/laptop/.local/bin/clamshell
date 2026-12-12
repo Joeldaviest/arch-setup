@@ -1,0 +1,170 @@
+#!/bin/bash
+# Laptop lid and clamshell handling for Hyprland.
+#   close   lid closed: lock unless docked, then sync   (laptop.lua lid bind)
+#   open    lid opened: sync and wake the screen        (laptop.lua lid bind)
+#   sync    internal panel off while the lid is closed and an external display
+#           is in use, back on otherwise
+#   inhibit hold logind's lid switch while a display logind does not count as
+#           docked (USB-C on some drivers) is in use
+#   watch   sync + inhibit at start and on every monitor hotplug (laptop.lua)
+# Adapted from omarchy (MIT): bin/omarchy-system-lid-{close,open,inhibit},
+# bin/omarchy-hyprland-monitor-{clamshell,watch,external-active},
+# bin/omarchy-hw-external-monitors.
+# The disabled panel is a Lua file hyprland.lua loads, so reloads keep it off;
+# turning it back on is a reload, which re-applies monitors.lua (mode, scale).
+set -uo pipefail
+
+drm_dir=${ARCH_SETUP_DRM_DIR:-/sys/class/drm}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/arch-setup
+flag=$state_dir/clamshell.lua
+inhibit_unit=arch-setup-lid-inhibit.service
+
+# Installed by scripts/configure-laptop.sh from laptop/system/lid-closed.
+lid_closed() { "${ARCH_SETUP_LID_CLOSED:-arch-setup-lid-closed}"; }
+
+# An external connector is physically connected (internal panels excluded).
+external_connected() {
+  local status
+  for status in "$drm_dir"/card*-*/status; do
+    [[ -r $status ]] || continue
+    [[ $status =~ -(eDP|LVDS|DSI)-[^/]+/status$ ]] && continue
+    [[ $(<"$status") == connected ]] && return 0
+  done
+  return 1
+}
+
+# 0 when Hyprland has an enabled external output, 1 when not, 2 when it cannot
+# say. FALLBACK stands in when nothing else is enabled; it is not a display.
+external_active() {
+  local monitors state
+  monitors=$(hyprctl monitors all -j 2>/dev/null) || return 2
+  state=$(jq 'if type != "array" then error("expected array")
+    elif any(.[]; (.name | test("^(eDP|LVDS|DSI)-") | not) and .name != "FALLBACK" and .disabled == false) then 0 else 1 end' \
+    <<<"$monitors" 2>/dev/null) || return 2
+  return "$state"
+}
+
+internal_output() {
+  hyprctl monitors all -j 2>/dev/null | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-")).name' | head -n 1
+}
+
+sync() {
+  local internal config active
+  internal=$(internal_output)
+  [[ -n $internal ]] || return 0
+  # The name is written into Lua that Hyprland runs on every reload.
+  [[ $internal =~ ^[A-Za-z0-9._-]+$ ]] || { echo "clamshell: unsafe output name" >&2; return 1; }
+
+  external_active
+  active=$?
+  ((active == 2)) && return 0
+
+  if lid_closed && external_connected && ((active == 0)); then
+    config=$(printf 'hl.monitor({ output = "%s", disabled = true })' "$internal")
+    if [[ ! -f $flag || $(<"$flag") != "$config" ]]; then
+      mkdir -p "$state_dir"
+      printf '%s\n' "$config" >"$flag"
+      hyprctl reload >/dev/null
+    fi
+  elif [[ -f $flag ]]; then
+    rm -f "$flag"
+    hyprctl reload >/dev/null
+    hyprctl dispatch "hl.dsp.dpms({ action = \"enable\", monitor = \"$internal\" })" >/dev/null 2>&1 || true
+  fi
+}
+
+# Connected connectors logind does not count as docked, by Hyprland's name for
+# them (card1-USB-2 is USB-2). An internal panel has a type of its own.
+uncounted_outputs() {
+  local status connector
+  for status in "$drm_dir"/card*-*/status; do
+    [[ -r $status ]] || continue
+    connector=${status%/status}
+    connector=${connector##*/}
+    case $connector in
+      card*-USB-* | card*-Unknown-* | card*-DVI-A-* | card*-Composite-*) ;;
+      *) continue ;;
+    esac
+    [[ $(<"$status") == connected ]] && printf '%s\n' "${connector#card*-}"
+  done
+}
+
+inhibit() {
+  local outputs monitors in_use=0 wanted=0 docked
+  outputs=$(uncounted_outputs)
+  if [[ -n $outputs ]]; then
+    # A compositor that does not answer changes nothing: releasing then would suspend a closed lid.
+    monitors=$(hyprctl monitors all -j 2>/dev/null) || return 0
+    jq -e --arg outputs "$outputs" \
+      '($outputs | split("\n")) as $names | any(.[]; .disabled == false and (.name | IN($names[])))' \
+      <<<"$monitors" >/dev/null 2>&1 && in_use=1
+  fi
+  # Only where logind would ignore a docked lid is there anything to stand in for.
+  if ((in_use)); then
+    docked=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+      org.freedesktop.login1.Manager HandleLidSwitchDocked 2>/dev/null) || return 0
+    [[ $docked == 's "ignore"' ]] && wanted=1
+  fi
+  if ((wanted)); then
+    systemctl --user is-active --quiet "$inhibit_unit" ||
+      systemd-run --user --quiet --collect --unit="$inhibit_unit" \
+        --description="Clamshell lid inhibitor" --property=PartOf=graphical-session.target \
+        systemd-inhibit --no-ask-password --what=handle-lid-switch --mode=block \
+        --who=arch-setup --why="External display in use" sleep infinity
+  elif systemctl --user is-active --quiet "$inhibit_unit"; then
+    systemctl --user stop "$inhibit_unit"
+  fi
+}
+
+locked_sync() {
+  (
+    flock -w 10 9 || exit 1
+    sync
+    inhibit
+  ) 9>"${XDG_RUNTIME_DIR:-/tmp}/arch-setup-clamshell.lock"
+}
+
+watch() {
+  local socket=$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock line
+  locked_sync
+  exec 3< <(socat -U - "UNIX-CONNECT:$socket" 2>/dev/null)
+  while :; do
+    if read -r -t 60 -u 3 line; then
+      case $line in
+        monitoradded* | monitorremoved*)
+          # Outputs settle over a few seconds after a hotplug; re-check as they do.
+          (for delay in 0 1 3 7; do sleep "$delay"; locked_sync; done) &
+          ;;
+      esac
+    elif (($? > 128)); then
+      locked_sync # backstop
+    else
+      exit 1 # socket closed: Hyprland exited
+    fi
+  done
+}
+
+case ${1:-} in
+  close)
+    # Lock the moment the lid closes, ahead of logind's suspend, unless docked
+    # (clamshell mode keeps being used on the external display).
+    if lid_closed && ! external_connected; then
+      desktop-power lock-only
+    fi
+    locked_sync
+    ;;
+  open)
+    # Hyprland can replay the switch while the lid is still closed, and logind
+    # can lag behind it: re-check once before treating the lid as closed.
+    if lid_closed && sleep 0.1 && lid_closed; then
+      locked_sync
+    else
+      locked_sync
+      desktop-power wake
+    fi
+    ;;
+  sync) locked_sync ;;
+  inhibit) inhibit ;;
+  watch) watch ;;
+  *) echo "Usage: clamshell close|open|sync|inhibit|watch" >&2; exit 2 ;;
+esac

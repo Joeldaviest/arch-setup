@@ -34,7 +34,43 @@ local function requireLocal(name)
   end
 end
 
+-- Laptop profile only: ./setup.sh --profile laptop links ~/.config/hypr/laptop.lua
+local laptop_ok, laptop_err = pcall(require, "./laptop.lua")
+if not laptop_ok then
+  print("arch-setup: no laptop.lua, desktop profile (" .. tostring(laptop_err) .. ")")
+end
+
+-- Home use only: ./setup.sh --usage home links ~/.config/hypr/home.lua
+local home_ok, home_err = pcall(require, "./home.lua")
+if not home_ok then
+  print("arch-setup: no home.lua, work machine (" .. tostring(home_err) .. ")")
+end
+
 requireLocal("monitors")
+
+-- Laptop profile: `clamshell` writes this while the lid is closed and an
+-- external display is in use, so reloads keep the internal panel off.
+local clamshell = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/arch-setup/clamshell.lua"
+-- A leftover file must never blank the only screen at login: skip it when the
+-- ACPI lid reads open (`clamshell watch` then removes it).
+local function lid_open()
+  for _, name in ipairs({ "LID0", "LID", "LID1", "LID2" }) do
+    local state = io.open("/proc/acpi/button/lid/" .. name .. "/state", "r")
+    if state then
+      local text = state:read("*a") or ""
+      state:close()
+      return text:find("open") ~= nil
+    end
+  end
+  return false
+end
+local clamshell_file = io.open(clamshell, "r")
+if clamshell_file then
+  clamshell_file:close()
+  if not lid_open() then
+    pcall(dofile, clamshell)
+  end
+end
 requireLocal("input")
 requireLocal("environment")
 requireLocal("autostart")

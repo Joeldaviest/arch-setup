@@ -9,18 +9,25 @@ memory=${ARCH_SETUP_VM_MEMORY:-8192}
 cpus=${ARCH_SETUP_VM_CPUS:-4}
 disk_size=${ARCH_SETUP_VM_DISK_SIZE:-80G}
 keep=false
+profile=desktop
+machine_use=home
 run_succeeded=false
 vm_pid=
 
 usage() {
   cat <<'EOF'
-Usage: ./tests/vm.sh [--keep]
+Usage: ./tests/vm.sh [--keep] [--profile desktop|laptop] [--usage home|work]
 
 Runs the complete setup twice in a disposable, headless Arch Linux VM.
 
 Options:
-  --keep  Preserve the VM, SSH key, and logs after a successful test.
-  --help  Show this help.
+  --keep              Preserve the VM, SSH key, and logs after a successful test.
+  --profile laptop    Simulate a laptop: the kernel's test_power module adds a
+                      fake battery and charger, hibernation is pre-approved, and
+                      the guest is suspended once to exercise the sleep hooks.
+                      (default: desktop)
+  --usage work        Run the work setup, which skips home/ (default: home).
+  --help              Show this help.
 
 Environment overrides:
   ARCH_SETUP_VM_MEMORY       Guest RAM in MiB (default: 8192)
@@ -43,12 +50,16 @@ note() {
 while (($#)); do
   case $1 in
     --keep) keep=true ;;
+    --profile) (($# >= 2)) || die '--profile needs desktop or laptop'; profile=$2; shift ;;
+    --usage) (($# >= 2)) || die '--usage needs home or work'; machine_use=$2; shift ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; die "Unknown option: $1" ;;
   esac
   shift
 done
 
+[[ $profile == desktop || $profile == laptop ]] || die "--profile must be desktop or laptop, not: $profile"
+[[ $machine_use == home || $machine_use == work ]] || die "--usage must be home or work, not: $machine_use"
 [[ $(uname -m) == x86_64 ]] || die 'The VM test requires an x86-64 host'
 [[ $memory =~ ^[0-9]+$ && $memory -ge 4096 ]] || die 'ARCH_SETUP_VM_MEMORY must be at least 4096 MiB'
 [[ $cpus =~ ^[0-9]+$ && $cpus -ge 1 ]] || die 'ARCH_SETUP_VM_CPUS must be a positive integer'
@@ -65,7 +76,8 @@ if [[ -z $ovmf_code ]]; then
   for candidate in \
     /usr/share/edk2/ovmf/OVMF_CODE.fd \
     /usr/share/OVMF/OVMF_CODE.fd \
-    /usr/share/edk2/x64/OVMF_CODE.fd; do
+    /usr/share/edk2/x64/OVMF_CODE.fd \
+    /usr/share/edk2/x64/OVMF_CODE.4m.fd; do
     if [[ -r $candidate ]]; then
       ovmf_code=$candidate
       break
@@ -79,7 +91,8 @@ if [[ -z $ovmf_vars ]]; then
   for candidate in \
     /usr/share/edk2/ovmf/OVMF_VARS.fd \
     /usr/share/OVMF/OVMF_VARS.fd \
-    /usr/share/edk2/x64/OVMF_VARS.fd; do
+    /usr/share/edk2/x64/OVMF_VARS.fd \
+    /usr/share/edk2/x64/OVMF_VARS.4m.fd; do
     if [[ -r $candidate ]]; then
       ovmf_vars=$candidate
       break
@@ -298,11 +311,23 @@ note 'Copying the repository into the guest'
 tar --exclude=.git --exclude='.cache' -C "$root" -cf - . | \
   ssh "${ssh_options[@]}" archtest@127.0.0.1 'mkdir -p ~/arch-setup && tar -C ~/arch-setup -xf -'
 
-note 'Running repository and package-source checks in the guest'
-guest 'cd ~/arch-setup && ./setup.sh --check'
+if [[ $profile == laptop ]]; then
+  # QEMU has no laptop hardware. test_power adds a fake battery (no scope
+  # attribute, like ACPI batteries) and charger whose state the guest
+  # assertions drive through /sys/module/test_power/parameters. Loaded at
+  # every boot so the second setup run still detects a laptop. The setup runs
+  # without a terminal, so pre-answer the hibernation prompt.
+  note 'Simulating a laptop with a fake battery (test_power)'
+  guest "printf 'test_power\\n' | sudo tee /etc/modules-load.d/arch-setup-vm-fake-battery.conf >/dev/null && sudo modprobe test_power"
+  guest 'mkdir -p ~/.local/state/arch-setup && printf "yes\\n" >~/.local/state/arch-setup/hibernation'
+fi
 
-note 'Running the complete setup; this can take a long time'
-guest 'cd ~/arch-setup && TERM=xterm-256color ./setup.sh' 2>&1 | tee "$install_log"
+note "Running repository and package-source checks in the guest ($profile, $machine_use)"
+guest "cd ~/arch-setup && ./setup.sh --check --profile $profile --usage $machine_use"
+
+note "Running the complete setup ($profile, $machine_use); this can take a long time"
+guest "cd ~/arch-setup && TERM=xterm-256color ./setup.sh --profile $profile --usage $machine_use" 2>&1 | tee "$install_log"
+grep -qF "Setting up for the $profile profile ($machine_use)" "$install_log" || die "setup did not use the $profile profile ($machine_use)"
 
 # cloud-init may have installed an earlier networkd file for first boot. Remove
 # only that generated file so the reboot specifically exercises this repo's
@@ -312,12 +337,30 @@ guest "sudo find /etc/systemd/network -maxdepth 1 -type f -name '10-cloud-init*.
 note 'Rebooting into the configured system'
 reboot_guest 'SSH returned after reboot'
 
-note 'Running post-reboot assertions'
-guest 'cd ~/arch-setup && ./tests/vm-guest.sh' 2>&1 | tee "$assertion_log"
+guest_env="ARCH_SETUP_VM_PROFILE=$profile ARCH_SETUP_VM_USAGE=$machine_use"
 
-note 'Running setup a second time to test idempotency'
+note 'Running post-reboot assertions'
+guest "cd ~/arch-setup && $guest_env ./tests/vm-guest.sh" 2>&1 | tee "$assertion_log"
+
+if [[ $profile == laptop ]]; then
+  # Suspend through systemd so the system-sleep hooks run, and let the RTC
+  # alarm wake the guest. sleep-stats must then have recorded the cycle.
+  # test_power reports 100 uAh at 3300 uV, which rounds to 0 uWh; the hook
+  # rightly ignores an empty battery, so give the fake one a realistic voltage.
+  note 'Suspending the simulated laptop for 20 seconds'
+  guest 'echo 2000000000 | sudo tee /sys/module/test_power/parameters/battery_voltage >/dev/null'
+  guest 'sudo rtcwake -m no -s 20 >/dev/null && sudo systemctl suspend' >/dev/null 2>&1 || true
+  sleep 10
+  wait_for_ssh 'The simulated laptop resumed'
+  guest 'test -s /run/arch-setup/last-sleep && cat /run/arch-setup/last-sleep && ~/.local/bin/sleep-stats' 2>&1 | tee -a "$assertion_log" ||
+    die 'sleep-stats did not record the suspend'
+fi
+
+note 'Running setup a second time to test idempotency (saved profile, no flags)'
 guest 'cd ~/arch-setup && TERM=xterm-256color ./setup.sh' 2>&1 | tee "$second_install_log"
-guest 'cd ~/arch-setup && ./tests/vm-guest.sh' 2>&1 | tee -a "$assertion_log"
+grep -qF "Setting up for the $profile profile ($machine_use)" "$second_install_log" ||
+  die 'the second setup run did not reuse the saved profile and usage'
+guest "cd ~/arch-setup && $guest_env ./tests/vm-guest.sh" 2>&1 | tee -a "$assertion_log"
 
 note 'Shutting down the guest'
 guest 'sudo systemctl poweroff' >/dev/null 2>&1 || true

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Exit 0 when the laptop lid is closed. Installed as
+# /usr/local/bin/arch-setup-lid-closed; used by the clamshell helper and by the
+# PAM gate that skips fingerprint prompts while the lid is shut.
+# Adapted from omarchy (MIT): bin/omarchy-hw-laptop-closed
+acpi_lid=${ARCH_SETUP_ACPI_LID_DIR:-/proc/acpi/button/lid}
+input_class=${ARCH_SETUP_INPUT_CLASS_DIR:-/sys/class/input}
+
+shopt -s nullglob
+acpi_states=("$acpi_lid"/*/state)
+input_switches=("$input_class"/*/capabilities/sw)
+shopt -u nullglob
+
+# An input device that reports a lid switch: SW_LID, bit 0 of the last word.
+has_lid_switch() {
+  local switches word
+  local -a words
+  for switches in "${input_switches[@]}"; do
+    [[ -r $switches ]] || continue
+    read -r -a words <"$switches" || true
+    ((${#words[@]})) || continue
+    word=${words[-1]}
+    [[ $word =~ ^[0-9a-fA-F]+$ ]] || continue
+    ((16#$word & 1)) && return 0
+  done
+  return 1
+}
+
+if ((${#acpi_states[@]})); then
+  for state in "${acpi_states[@]}"; do
+    [[ -r $state ]] || continue
+    [[ $(<"$state") == *closed* ]] && exit 0
+  done
+elif has_lid_switch; then
+  # Only logind reads non-ACPI lids. This also runs in sudo's PAM stack, so a
+  # stalled logind must not hold up every sudo.
+  lid_state=$(busctl --timeout=2 get-property org.freedesktop.login1 \
+    /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed 2>/dev/null)
+  [[ $lid_state == "b true" ]] && exit 0
+fi
+exit 1

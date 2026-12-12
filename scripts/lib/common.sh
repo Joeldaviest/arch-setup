@@ -14,6 +14,20 @@ success() { printf '%s==>%s %s\n' "$color_green" "$color_reset" "$*"; }
 die() { printf '%sError:%s %s\n' "$color_red" "$color_reset" "$*" >&2; exit 1; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
+# Device-scoped batteries (wireless mice, keyboards) do not make a laptop.
+# ACPI laptop batteries have no scope attribute at all.
+has_system_battery() {
+  local supply type scope
+  for supply in "${ARCH_SETUP_POWER_SUPPLY_DIR:-/sys/class/power_supply}"/*; do
+    [[ -r $supply/type ]] || continue
+    read -r type <"$supply/type"
+    scope=System
+    [[ -r $supply/scope ]] && read -r scope <"$supply/scope"
+    [[ $type == Battery && $scope != Device ]] && return 0
+  done
+  return 1
+}
+
 read_manifest() {
   sed -E 's/[[:space:]]+#.*$//' "$1" | sed -E '/^[[:space:]]*(#|$)/d'
 }
@@ -34,7 +48,7 @@ check_host() {
 }
 
 check_repository() {
-  local required=(setup.sh packages/official.txt packages/multilib.txt packages/aur-preinstall.txt packages/aur.txt scripts/configure-dotfiles.sh scripts/configure-system.sh system/20-wired.network)
+  local required=(setup.sh packages/official.txt packages/aur-preinstall.txt packages/aur.txt scripts/configure-dotfiles.sh scripts/configure-system.sh scripts/configure-laptop.sh scripts/configure-home.sh laptop/packages.txt home/packages.txt home/multilib.txt home/aur.txt system/20-wired.network)
   local path
   for path in "${required[@]}"; do
     [[ -f $SETUP_ROOT/$path ]] || die "Missing repository file: $path"
@@ -43,9 +57,12 @@ check_repository() {
   local duplicates
   duplicates=$(cat \
     <(read_manifest "$SETUP_ROOT/packages/official.txt") \
-    <(read_manifest "$SETUP_ROOT/packages/multilib.txt") \
     <(read_manifest "$SETUP_ROOT/packages/aur-preinstall.txt") \
-    <(read_manifest "$SETUP_ROOT/packages/aur.txt") | sort | uniq -d)
+    <(read_manifest "$SETUP_ROOT/packages/aur.txt") \
+    <(read_manifest "$SETUP_ROOT/laptop/packages.txt") \
+    <(read_manifest "$SETUP_ROOT/home/packages.txt") \
+    <(read_manifest "$SETUP_ROOT/home/multilib.txt") \
+    <(read_manifest "$SETUP_ROOT/home/aur.txt") | sort | uniq -d)
   [[ -z $duplicates ]] || die "Packages classified in more than one pacman/AUR manifest: $duplicates"
 
   local script

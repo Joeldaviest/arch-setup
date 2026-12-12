@@ -3,7 +3,9 @@
 The setup has no custom binary repository.
 
 - `official.txt`: packages resolved by `pacman -Si` from Arch core/extra.
-- `multilib.txt`: official packages that require Arch's disabled-by-default multilib repository.
+- `../home/multilib.txt`: official packages that require Arch's disabled-by-default multilib repository (home machines only).
+- `../home/packages.txt`, `../home/aur.txt`: gaming and media packages skipped on work machines.
+- `../laptop/packages.txt`: packages installed only with the laptop profile.
 - `aur-preinstall.txt`: AUR dependency providers installed before the main AUR transaction.
 - `aur.txt`: packages resolved through the AUR RPC and installed by `yay`.
 - CPU microcode, graphics, legacy network, and additional kernel-header

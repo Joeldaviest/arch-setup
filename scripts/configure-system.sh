@@ -27,7 +27,8 @@ sudo install -Dm644 "$SETUP_ROOT/system/docker-daemon.json" /etc/docker/daemon.j
 sudo install -Dm644 "$SETUP_ROOT/system/docker-resolved.conf" /etc/systemd/resolved.conf.d/20-docker-dns.conf
 sudo install -Dm644 "$SETUP_ROOT/system/avahi-resolved.conf" /etc/systemd/resolved.conf.d/30-avahi.conf
 sudo install -Dm644 "$SETUP_ROOT/system/nvidia.conf" /etc/modprobe.d/arch-setup-nvidia.conf
-sudo install -Dm644 "$SETUP_ROOT/system/xpadneo.conf" /etc/modules-load.d/xpadneo.conf
+# Home machines load xpadneo from scripts/configure-home.sh; work machines skip it.
+[[ ${SETUP_USAGE:-home} != work ]] || sudo rm -f /etc/modules-load.d/xpadneo.conf
 sudo install -Dm644 "$SETUP_ROOT/system/iwd.conf" /etc/iwd/main.conf
 sudo install -Dm644 "$SETUP_ROOT/system/20-wired.network" /etc/systemd/network/20-wired.network
 sudo install -Dm644 "$SETUP_ROOT/system/zram-generator.conf" /etc/systemd/zram-generator.conf
@@ -37,18 +38,12 @@ sudo install -Dm644 "$SETUP_ROOT/system/scx-lavd-balanced.service" /etc/systemd/
 # limine-entry-tool preserves the global section when it regenerates entries.
 # Set the named default first, then let limine-update regenerate entries and run
 # any configured signing or config-enrollment hooks. Update every supported
-# candidate:
-# UEFI Limine prefers a config beside its executable, while BIOS and older UEFI
-# installations commonly use one of the /boot locations.
+# candidate from limine_config_paths.
 limine_configured=false
 limine_source=$(mktemp)
 limine_output=$(mktemp)
 trap 'rm -f "$limine_source" "$limine_output"' EXIT
-for limine_config in \
-  /boot/EFI/limine/limine.conf \
-  /boot/EFI/BOOT/limine.conf \
-  /boot/limine/limine.conf \
-  /boot/limine.conf; do
+while IFS= read -r limine_config <&3; do
   sudo test -f "$limine_config" || continue
   sudo cat "$limine_config" | tee "$limine_source" >/dev/null
   zen_entry=$(find_limine_zen_entry "$limine_source")
@@ -67,7 +62,7 @@ for limine_config in \
   fi
   note "Limine default kernel: $zen_entry ($limine_config)"
   limine_configured=true
-done
+done 3< <(limine_config_paths)
 rm -f "$limine_source" "$limine_output"
 trap - EXIT
 

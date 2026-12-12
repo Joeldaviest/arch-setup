@@ -9,9 +9,12 @@ done < <(find "$root" -path "$root/.git" -prune -o -type f \( -name '*.sh' -o -p
 
 duplicates=$(cat \
   <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/packages/official.txt") \
-  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/packages/multilib.txt") \
+  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/home/packages.txt") \
+  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/home/multilib.txt") \
+  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/home/aur.txt") \
   <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/packages/aur-preinstall.txt") \
-  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/packages/aur.txt") | sort | uniq -d)
+  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/packages/aur.txt") \
+  <(sed -E 's/[[:space:]]+#.*$//;/^[[:space:]]*(#|$)/d' "$root/laptop/packages.txt") | sort | uniq -d)
 [[ -z $duplicates ]] || { echo "Duplicate classification: $duplicates" >&2; exit 1; }
 
 required_helpers=(
@@ -79,15 +82,15 @@ if grep -qF 'webapp-launch' "$root/dotfiles/hypr/.config/hypr/bindings.lua"; the
   exit 1
 fi
 
-grep -qF 'firefox --new-tab http://127.0.0.1:4533/' "$root/scripts/configure-user.sh" || {
+grep -qF 'firefox --new-tab http://127.0.0.1:4533/' "$root/scripts/configure-home.sh" || {
   echo "Normal Firefox Navidrome launcher is missing" >&2
   exit 1
 }
-grep -qF 'firefox-navidrome.desktop' "$root/scripts/configure-user.sh" || {
+grep -qF 'firefox-navidrome.desktop' "$root/scripts/configure-home.sh" || {
   echo 'Firefox Navidrome desktop entry is missing' >&2
   exit 1
 }
-grep -qF 'uwsm-app -- firefox --new-tab http://127.0.0.1:4533/' "$root/dotfiles/hypr/.config/hypr/bindings.lua" || {
+grep -qF 'uwsm-app -- firefox --new-tab http://127.0.0.1:4533/' "$root/home/dotfiles/home/.config/hypr/home.lua" || {
   echo "Firefox Navidrome keybinding is missing" >&2
   exit 1
 }
@@ -126,7 +129,7 @@ done
 
 cloud_reboot_line=$(grep -nF "reboot_guest 'SSH returned after the cloud-image update reboot'" "$root/tests/vm.sh" | cut -d: -f1)
 vm_ssh_rule_line=$(grep -nF "sudo ufw allow 22/tcp comment 'VM test SSH'" "$root/tests/vm.sh" | cut -d: -f1)
-setup_line=$(grep -nF "TERM=xterm-256color ./setup.sh' 2>&1" "$root/tests/vm.sh" | head -1 | cut -d: -f1)
+setup_line=$(grep -nF 'TERM=xterm-256color ./setup.sh' "$root/tests/vm.sh" | head -1 | cut -d: -f1)
 [[ -n $cloud_reboot_line && -n $vm_ssh_rule_line && -n $setup_line && \
    $cloud_reboot_line -lt $vm_ssh_rule_line && $vm_ssh_rule_line -lt $setup_line ]] || {
   echo 'VM setup must run after the cloud-image reboot and VM-only SSH firewall rule' >&2
@@ -207,7 +210,8 @@ for package in linux-zen linux-zen-headers linux-lts linux-lts-headers linux-fir
     exit 1
   }
 done
-for package in gamescope scx-scheds; do
+grep -qxF gamescope "$root/home/packages.txt" || { echo 'Missing home gaming package: gamescope' >&2; exit 1; }
+for package in scx-scheds; do
   grep -qxF "$package" "$root/packages/official.txt" || {
     echo "Missing gaming performance package: $package" >&2
     exit 1
@@ -316,6 +320,14 @@ grep -qxF 'default_entry: Arch Linux/linux-zen' "$limine_result"
 grep -qxF 'remember_last_entry: no' "$limine_result"
 [[ $(grep -ciE '^[[:space:]]*default_entry[[:space:]]*:' "$limine_result") == 1 ]]
 [[ $(grep -ciE '^[[:space:]]*remember_last_entry[[:space:]]*:' "$limine_result") == 1 ]]
+printf '%s\n' '/+Arch Linux' '//linux-zen' 'cmdline: root=UUID=abc rw' '//linux-lts' '    kernel_cmdline: root=UUID=abc rw fred=off  ' >"$limine_fixture"
+add_limine_cmdline_params "$limine_fixture" "$limine_result" 'resume=UUID=abc resume_offset=42 fred=on'
+[[ $(grep -c 'resume=UUID=abc resume_offset=42' "$limine_result") == 2 ]] || { echo 'kernel parameters not added to every cmdline' >&2; exit 1; }
+grep -q 'fred=off resume=' "$limine_result" && ! grep -q 'fred=off.*fred=on' "$limine_result" || { echo 'an existing parameter key was overridden' >&2; exit 1; }
+grep -q 'rw resume=UUID=abc resume_offset=42 fred=on$' "$limine_result" || { echo 'missing parameter was not appended' >&2; exit 1; }
+cp "$limine_result" "$limine_fixture"
+add_limine_cmdline_params "$limine_fixture" "$limine_result" 'resume=UUID=abc resume_offset=42 fred=on'
+cmp -s "$limine_fixture" "$limine_result" || { echo 'kernel parameters added twice' >&2; exit 1; }
 rm -f "$limine_fixture" "$limine_result"
 trap - EXIT
 if grep -qE 'Name=.*(wl\*|wlan)' "$root/system/20-wired.network"; then
@@ -356,6 +368,27 @@ hardware_case 'VGA compatible controller: NVIDIA Corporation RTX 4070' Generic n
 hardware_case 'VGA compatible controller: NVIDIA Corporation GTX 1080' Generic nvidia-580xx-dkms
 hardware_case 'Ethernet controller [1f0a:6801] YT6801' Generic yt6801-dkms
 hardware_case 'VGA compatible controller: AMD/ATI Radeon' Framework qmk-hid
+hardware_case 'VGA compatible controller: AMD/ATI Radeon' Framework framework-system
+
+model_tags() {
+  bash -c '
+    pacman() { return 1; }
+    source "$1/scripts/lib/common.sh"
+    source "$1/scripts/lib/packages.sh"
+    source "$1/scripts/lib/hardware.sh"
+    ARCH_SETUP_TEST_PCI="Ethernet controller: Virtio network device"
+    ARCH_SETUP_TEST_DMI_VENDOR=$2
+    ARCH_SETUP_TEST_DMI_PRODUCT=$3
+    classify_hardware
+    printf "%s\n" "$HARDWARE_SUMMARY"
+  ' _ "$root" "$1" "$2"
+}
+[[ $(model_tags LENOVO '21AH ThinkPad T14 Gen 3') == *' ThinkPad'* ]] || { echo 'ThinkPad not detected' >&2; exit 1; }
+[[ $(model_tags 'Dell Inc.' 'XPS 13 9340') == *' Dell-XPS'* ]] || { echo 'Dell XPS not detected' >&2; exit 1; }
+[[ $(model_tags Framework 'Laptop 16 (AMD Ryzen 7040 Series) A7') == *' Framework-16'* ]] || { echo 'Framework 16 not detected' >&2; exit 1; }
+[[ $(model_tags Framework 'Laptop (12th Gen Intel Core) A6') == *' Framework-13-Intel-12th'* ]] || { echo 'Framework 13 12th Gen not detected' >&2; exit 1; }
+[[ $(model_tags Framework 'Laptop 13 (AMD Ryzen AI 300 Series) A5') == *' Framework-13-AMD'* ]] || { echo 'Framework 13 AMD not detected' >&2; exit 1; }
+[[ $(model_tags LENOVO 'IdeaPad Slim 5') != *' ThinkPad'* ]] || { echo 'IdeaPad tagged as ThinkPad' >&2; exit 1; }
 
 cpu_microcode=$(ARCH_SETUP_TEST_CPU_VENDOR=GenuineIntel bash -c '
   source "$1/scripts/lib/common.sh"
@@ -367,6 +400,78 @@ cpu_microcode=$(ARCH_SETUP_TEST_CPU_VENDOR=GenuineIntel bash -c '
   printf "%s\n" "${HARDWARE_PACKAGES[@]}"
 ' _ "$root" GenuineIntel)
 grep -qxF intel-ucode <<<"$cpu_microcode"
+
+profile_hardware() {
+  bash -c '
+    pacman() { return 1; }
+    source "$1/scripts/lib/common.sh"
+    source "$1/scripts/lib/packages.sh"
+    source "$1/scripts/lib/hardware.sh"
+    SETUP_PROFILE=$2
+    ARCH_SETUP_TEST_CPU_VENDOR=GenuineIntel
+    ARCH_SETUP_TEST_PCI="Ethernet controller: Virtio network device"
+    classify_hardware
+    printf "%s\n" "${HARDWARE_PACKAGES[@]}"
+  ' _ "$root" "$1"
+}
+if [[ ! -e /sys/devices/platform/thinkpad_acpi/dytc_lapmode ]]; then
+  grep -qxF thermald <<<"$(profile_hardware laptop)" || { echo 'Intel laptop profile did not select thermald' >&2; exit 1; }
+fi
+if grep -qxF thermald <<<"$(profile_hardware desktop)"; then
+  echo 'Desktop profile selected thermald' >&2
+  exit 1
+fi
+for helper in clamshell battery-monitor battery-limit sleep-stats; do
+  [[ -x $root/laptop/dotfiles/laptop/.local/bin/$helper ]] || { echo "Missing laptop helper: $helper" >&2; exit 1; }
+done
+grep -qF 'pcall(require, "./laptop.lua")' "$root/dotfiles/hypr/.config/hypr/hyprland.lua"
+grep -qF 'configure-laptop.sh' "$root/setup.sh"
+grep -qF 'configure-home.sh' "$root/setup.sh"
+grep -qF 'pcall(require, "./home.lua")' "$root/dotfiles/hypr/.config/hypr/hyprland.lua"
+work_hardware=$(bash -c '
+  pacman() { return 1; }
+  source "$1/scripts/lib/common.sh"
+  source "$1/scripts/lib/packages.sh"
+  source "$1/scripts/lib/hardware.sh"
+  SETUP_USAGE=work
+  ARCH_SETUP_TEST_PCI="VGA compatible controller: AMD/ATI Radeon RX"
+  classify_hardware
+  printf "%s\n" "${HARDWARE_PACKAGES[@]}" "${HARDWARE_AUR_PACKAGES[@]}"
+' _ "$root")
+grep -qxF vulkan-radeon <<<"$work_hardware" || { echo 'work machine lost its 64-bit graphics driver' >&2; exit 1; }
+if grep -q '^lib32-' <<<"$work_hardware"; then
+  echo 'work machine selected 32-bit graphics without the multilib repository' >&2
+  exit 1
+fi
+for file in lid-closed wifi-powersave sleep/sleep-stats sleep/keyboard-backlight sleep/unmount-fuse sleep/fprintd-resume sleep/intel-lpmd-wake-boost; do
+  [[ -x $root/laptop/system/$file ]] || { echo "Missing executable laptop/system/$file" >&2; exit 1; }
+done
+
+intel_case() { # gpu-line cpu-model profile
+  bash -c '
+    pacman() { return 1; }
+    source "$1/scripts/lib/common.sh"
+    source "$1/scripts/lib/packages.sh"
+    source "$1/scripts/lib/hardware.sh"
+    SETUP_PROFILE=$4
+    ARCH_SETUP_TEST_CPU_VENDOR=GenuineIntel
+    ARCH_SETUP_TEST_CPU_MODEL=$3
+    ARCH_SETUP_TEST_PCI=$2
+    classify_hardware
+    printf "%s\n" "${HARDWARE_PACKAGES[@]}" "summary:$HARDWARE_SUMMARY"
+  ' _ "$root" "$1" "$2" "$3"
+}
+uhd=$(intel_case 'VGA compatible controller: Intel Corporation Alder Lake-P GT2 [Iris Xe Graphics]' 154 laptop)
+grep -qxF vpl-gpu-rt <<<"$uhd" && grep -qxF intel-media-driver <<<"$uhd" || { echo 'Iris Xe did not select the media driver with oneVPL' >&2; exit 1; }
+grep -qxF intel-lpmd <<<"$uhd" || { echo 'Alder Lake laptop did not select intel-lpmd' >&2; exit 1; }
+grep -qxF libva-intel-driver <<<"$(intel_case 'VGA compatible controller: Intel Corporation Mobile GM45 Express [GMA 4500MHD]' 23 laptop)" ||
+  { echo 'GMA did not select libva-intel-driver' >&2; exit 1; }
+if grep -qxF intel-lpmd <<<"$(intel_case 'VGA compatible controller: Intel Corporation UHD Graphics 770' 154 desktop)"; then
+  echo 'Desktop profile selected intel-lpmd' >&2
+  exit 1
+fi
+grep -qF 'Intel-Panther-Lake' <<<"$(intel_case 'VGA compatible controller: Intel Corporation Panther Lake [Intel Graphics]' 204 laptop)" ||
+  { echo 'Panther Lake not detected' >&2; exit 1; }
 
 dual_kernel_headers=$(bash -c '
   source "$1/scripts/lib/common.sh"

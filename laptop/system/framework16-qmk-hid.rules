@@ -1,0 +1,2 @@
+# Framework Laptop 16 keyboard: let the logged-in user drive RGB and keymaps with qmk_hid.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="32ac", ATTRS{idProduct}=="0012", MODE="0660", TAG+="uaccess"

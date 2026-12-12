@@ -439,9 +439,9 @@ EOF
     "$root/dotfiles/bin/.local/bin/desktop-power" idle-suspend
   [[ ! -s $command_log ]] || fail 'desktop idle policy attempted to suspend a battery-less PC'
 
+  # Like a real ACPI battery: no scope attribute.
   mkdir -p "$power_dir/BAT0"
   printf 'Battery\n' >"$power_dir/BAT0/type"
-  printf 'System\n' >"$power_dir/BAT0/scope"
   printf 'Charging\n' >"$power_dir/BAT0/status"
   ARCH_SETUP_POWER_SUPPLY_DIR="$power_dir" \
     IDLE_SUSPEND_LOG="$command_log" \
@@ -454,7 +454,281 @@ EOF
     IDLE_SUSPEND_LOG="$command_log" \
     PATH="$mock_bin:$PATH" \
     "$root/dotfiles/bin/.local/bin/desktop-power" idle-suspend
-  [[ $(<"$command_log") == suspend ]] || fail 'laptop idle policy did not request suspend'
+  [[ $(<"$command_log") == suspend-then-hibernate ]] || fail 'laptop idle policy did not request suspend-then-hibernate'
+
+  : >"$command_log"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >>"$IDLE_SUSPEND_LOG"' '[[ $1 != suspend-then-hibernate ]]' >"$mock_bin/systemctl"
+  ARCH_SETUP_POWER_SUPPLY_DIR="$power_dir" \
+    IDLE_SUSPEND_LOG="$command_log" \
+    PATH="$mock_bin:$PATH" \
+    "$root/dotfiles/bin/.local/bin/desktop-power" idle-suspend
+  [[ $(tail -1 "$command_log") == suspend ]] || fail 'idle policy did not fall back to suspend without hibernation'
+)
+
+test_profile_selection_order() (
+  source "$root/scripts/lib/common.sh"
+  source "$root/scripts/lib/profile.sh"
+  power_dir="$test_root/profile-power-supplies"
+  export XDG_STATE_HOME="$test_root/profile-state"
+  export ARCH_SETUP_POWER_SUPPLY_DIR=$power_dir
+  mkdir -p "$power_dir"
+
+  select_profile "" </dev/null >/dev/null
+  [[ $SETUP_PROFILE == desktop ]] || fail 'battery-less host without a TTY did not default to desktop'
+
+  mkdir -p "$power_dir/mouse"
+  printf 'Battery\n' >"$power_dir/mouse/type"
+  printf 'Device\n' >"$power_dir/mouse/scope"
+  select_profile "" </dev/null >/dev/null
+  [[ $SETUP_PROFILE == desktop ]] || fail 'a wireless mouse battery made the host a laptop'
+
+  # Like a real ACPI battery: no scope attribute.
+  mkdir -p "$power_dir/BAT0"
+  printf 'Battery\n' >"$power_dir/BAT0/type"
+  select_profile "" </dev/null >/dev/null
+  [[ $SETUP_PROFILE == laptop ]] || fail 'host with a system battery did not default to laptop'
+
+  SETUP_PROFILE=desktop
+  save_profile
+  select_profile "" </dev/null >/dev/null
+  [[ $SETUP_PROFILE == desktop ]] || fail 'saved profile did not override detection'
+
+  select_profile laptop </dev/null >/dev/null
+  [[ $SETUP_PROFILE == laptop ]] || fail '--profile did not override the saved profile'
+
+  if (select_profile tablet </dev/null >/dev/null 2>&1); then
+    fail 'an unknown profile was accepted'
+  fi
+)
+
+test_battery_monitor_warns_like_omarchy() (
+  mock_bin="$test_root/battery-monitor-bin"
+  power_dir="$test_root/battery-monitor-supplies"
+  notify_log="$test_root/battery-monitor-notifications"
+  limit_log="$test_root/battery-monitor-limit"
+  state="$test_root/battery-monitor-state"
+  mkdir -p "$mock_bin" "$power_dir/BAT0" "$power_dir/AC"
+  printf 'Battery\n' >"$power_dir/BAT0/type"
+  printf 'System\n' >"$power_dir/BAT0/scope"
+  printf 'Mains\n' >"$power_dir/AC/type"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >>"$BATTERY_NOTIFY_LOG"' >"$mock_bin/notify-send"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >>"$BATTERY_LIMIT_LOG"' >"$mock_bin/battery-limit"
+  chmod +x "$mock_bin/notify-send" "$mock_bin/battery-limit"
+  check() {
+    printf '%s\n' "$1" >"$power_dir/BAT0/capacity"
+    printf '%s\n' "$2" >"$power_dir/BAT0/status"
+    printf '%s\n' "${3:-0}" >"$power_dir/AC/online"
+    ARCH_SETUP_POWER_SUPPLY_DIR="$power_dir" ARCH_SETUP_BATTERY_STATE_DIR="$state" ARCH_SETUP_REARM_DEBOUNCE=0 \
+      BATTERY_NOTIFY_LOG="$notify_log" BATTERY_LIMIT_LOG="$limit_log" PATH="$mock_bin:$PATH" \
+      "$root/laptop/dotfiles/laptop/.local/bin/battery-monitor" --once
+  }
+  touch "$notify_log" "$limit_log"
+  check 20 Discharging
+  [[ ! -s $notify_log ]] || fail 'battery-monitor warned above 10%'
+  check 10 Discharging
+  check 9 Discharging
+  [[ $(grep -c 'Time to recharge!' "$notify_log") == 1 ]] || fail 'battery-monitor did not warn exactly once at 10%'
+  grep -qF 'Battery is down to 10%' "$notify_log" || fail 'battery-monitor warning does not name the level'
+  check 8 Charging 1
+  check 8 Discharging
+  [[ $(grep -c 'Time to recharge!' "$notify_log") == 1 ]] || fail 'battery-monitor re-armed before the level rose above 10%'
+  check 11 Charging 1
+  check 10 Discharging
+  [[ $(grep -c 'Time to recharge!' "$notify_log") == 2 ]] || fail 'battery-monitor did not re-arm above 10%'
+
+  # One-time top-up: re-arm the limit when full on AC, and when unplugged.
+  mkdir -p "$state" && touch "$state/top-up-once"
+  check 90 Charging 1
+  [[ ! -s $limit_log ]] || fail 'battery-monitor ended a top-up before the battery was full'
+  check 100 Full 1
+  [[ $(<"$limit_log") == on ]] || fail 'battery-monitor did not re-enable the limit after a full top-up'
+  : >"$limit_log"
+  check 95 Discharging 0
+  [[ $(<"$limit_log") == on ]] || fail 'battery-monitor did not re-enable the limit after unplugging'
+)
+
+test_battery_limit_uses_upower() (
+  mock_bin="$test_root/battery-limit-bin"
+  bus_state="$test_root/battery-limit-bus"
+  mkdir -p "$mock_bin" "$bus_state"
+  printf 'false\n' >"$bus_state/enabled"
+  cat >"$mock_bin/busctl" <<'EOF'
+#!/bin/bash
+args=" $* "
+case $args in
+  *" tree "*) echo /org/freedesktop/UPower/devices/battery_BAT0 ;;
+  *" PowerSupply "* | *" ChargeThresholdSupported "*) echo 'b true' ;;
+  *" ChargeThresholdEnabled "*) echo "b $(<"$BUS_STATE/enabled")" ;;
+  *" NativePath "*) echo 's "BAT0"' ;;
+  *" EnableChargeThreshold "*) printf '%s\n' "${@: -1}" >"$BUS_STATE/enabled" ;;
+  *) exit 1 ;;
+esac
+EOF
+  printf '%s\n' '#!/bin/bash' 'exit 0' >"$mock_bin/notify-send"
+  chmod +x "$mock_bin/busctl" "$mock_bin/notify-send"
+  limit() {
+    BUS_STATE="$bus_state" ARCH_SETUP_BATTERY_STATE_DIR="$test_root/battery-limit-state" \
+      ARCH_SETUP_POWER_SUPPLY_DIR="$test_root/battery-limit-none" PATH="$mock_bin:$PATH" \
+      "$root/laptop/dotfiles/laptop/.local/bin/battery-limit" "$@"
+  }
+  [[ $(limit status) == off ]] || fail 'battery-limit did not report off'
+  limit on
+  [[ $(limit status) == on ]] || fail 'battery-limit on did not enable the UPower threshold'
+  limit once
+  [[ $(limit status) == once ]] || fail 'battery-limit once did not record a top-up'
+  limit toggle
+  [[ $(limit status) == off ]] || fail 'battery-limit toggle from a top-up did not turn the limit off (omarchy behaviour)'
+)
+
+test_wifi_powersave_only_on_verified_radios() (
+  mock_bin="$test_root/wifi-bin"
+  power_dir="$test_root/wifi-supplies"
+  net_dir="$test_root/wifi-net"
+  iw_log="$test_root/wifi-iw"
+  mkdir -p "$mock_bin" "$power_dir/AC" "$power_dir/BAT0" "$power_dir/hidpp_battery" \
+    "$test_root/wifi-drivers/iwlwifi" "$test_root/wifi-modules"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >>"$WIFI_IW_LOG"' >"$mock_bin/iw"
+  chmod +x "$mock_bin/iw"
+  radio() { # iface device-id
+    mkdir -p "$net_dir/$1/wireless" "$net_dir/$1/device"
+    printf '0x8086\n' >"$net_dir/$1/device/vendor"
+    printf '%s\n' "$2" >"$net_dir/$1/device/device"
+    ln -sfn "$test_root/wifi-drivers/iwlwifi" "$net_dir/$1/device/driver"
+  }
+  radio wlan0 0x2725 # AX210: verified
+  radio wlan1 0x272b # BE200: excluded
+  printf 'Mains\n' >"$power_dir/AC/type"
+  printf 'Battery\n' >"$power_dir/BAT0/type"
+  printf 'USB\n' >"$power_dir/hidpp_battery/type"
+  printf 'Device\n' >"$power_dir/hidpp_battery/scope"
+  printf '1\n' >"$power_dir/hidpp_battery/online"
+  run_powersave() {
+    printf '%s\n' "$1" >"$power_dir/AC/online"
+    : >"$iw_log"
+    ARCH_SETUP_POWER_SUPPLY_DIR="$power_dir" ARCH_SETUP_NET_DIR="$net_dir" ARCH_SETUP_SYS_MODULE_DIR="$test_root/wifi-modules" \
+      WIFI_IW_LOG="$iw_log" PATH="$mock_bin:$PATH" "$root/laptop/system/wifi-powersave" auto
+  }
+  run_powersave 0
+  grep -qxF 'dev wlan0 set power_save on' "$iw_log" || fail 'wifi-powersave did not save power on a verified radio on battery'
+  grep -qxF 'dev wlan1 set power_save off' "$iw_log" || fail 'wifi-powersave enabled power saving on an unverified radio'
+  run_powersave 1
+  grep -qxF 'dev wlan0 set power_save off' "$iw_log" || fail 'wifi-powersave did not disable power saving on AC'
+)
+
+test_clamshell_follows_lid_and_displays() (
+  mock_bin="$test_root/clamshell-bin"
+  drm="$test_root/clamshell-drm"
+  log="$test_root/clamshell-log"
+  state="$test_root/clamshell-state"
+  mkdir -p "$mock_bin" "$drm/card1-eDP-1" "$drm/card1-HDMI-A-1"
+  printf 'connected\n' >"$drm/card1-eDP-1/status"
+  cat >"$mock_bin/hyprctl" <<'EOF'
+#!/bin/bash
+if [[ $1 == monitors ]]; then cat "$CLAMSHELL_MONITORS"; else printf 'hyprctl %s\n' "$*" >>"$CLAMSHELL_LOG"; fi
+EOF
+  printf '%s\n' '#!/bin/bash' '[[ $(<"$CLAMSHELL_LID") == closed ]]' >"$mock_bin/lid-closed"
+  printf '%s\n' '#!/bin/bash' 'printf "desktop-power %s\n" "$*" >>"$CLAMSHELL_LOG"' >"$mock_bin/desktop-power"
+  printf '%s\n' '#!/bin/bash' 'exit 1' >"$mock_bin/systemctl"
+  chmod +x "$mock_bin"/*
+  printf '[{"name":"eDP-1","disabled":false},{"name":"HDMI-A-1","disabled":false}]' >"$test_root/clamshell-two.json"
+  printf '[{"name":"eDP-1","disabled":false}]' >"$test_root/clamshell-one.json"
+  clamshell() { # lid hdmi-status monitors-file command
+    printf '%s\n' "$1" >"$test_root/clamshell-lid"
+    printf '%s\n' "$2" >"$drm/card1-HDMI-A-1/status"
+    : >"$log"
+    XDG_STATE_HOME="$state" XDG_RUNTIME_DIR="$test_root" ARCH_SETUP_DRM_DIR="$drm" ARCH_SETUP_LID_CLOSED=lid-closed \
+      CLAMSHELL_LID="$test_root/clamshell-lid" CLAMSHELL_MONITORS="$test_root/clamshell-$3.json" CLAMSHELL_LOG="$log" \
+      PATH="$mock_bin:$PATH" "$root/laptop/dotfiles/laptop/.local/bin/clamshell" "$4"
+  }
+  flag="$state/arch-setup/clamshell.lua"
+
+  clamshell closed connected two close
+  grep -qF 'hl.monitor({ output = "eDP-1", disabled = true })' "$flag" || fail 'clamshell did not turn the internal panel off while docked'
+  grep -qxF 'hyprctl reload' "$log" || fail 'clamshell did not reload Hyprland after docking'
+  grep -q 'desktop-power' "$log" && fail 'clamshell locked a docked laptop'
+
+  clamshell open connected two open
+  [[ ! -e $flag ]] || fail 'clamshell left the internal panel off after the lid opened'
+  grep -qxF 'hyprctl reload' "$log" || fail 'clamshell did not reload after the lid opened'
+  grep -qxF 'desktop-power wake' "$log" || fail 'clamshell did not wake the screen after the lid opened'
+
+  clamshell closed disconnected one close
+  grep -qxF 'desktop-power lock-only' "$log" || fail 'clamshell did not lock when the lid closed undocked'
+  [[ ! -e $flag ]] || fail 'clamshell turned off the only display'
+)
+
+test_sleep_stats_records_drain() (
+  supplies="$test_root/sleep-supplies"
+  run_dir="$test_root/sleep-run"
+  state_dir="$test_root/sleep-state"
+  mkdir -p "$supplies/BAT0" "$supplies/AC"
+  printf 'Battery\n' >"$supplies/BAT0/type"
+  printf '50000000\n' >"$supplies/BAT0/energy_full"
+  printf 'Mains\n' >"$supplies/AC/type"
+  printf '0\n' >"$supplies/AC/online"
+  printf 's2idle [deep]\n' >"$test_root/sleep-mem"
+  hook() {
+    ARCH_SETUP_POWER_SUPPLY_PATH="$supplies" ARCH_SETUP_SLEEP_RUN_DIR="$run_dir" ARCH_SETUP_SLEEP_STATE_DIR="$state_dir" \
+      ARCH_SETUP_MEM_SLEEP_PATH="$test_root/sleep-mem" ARCH_SETUP_UPTIME_PATH="$test_root/sleep-uptime" \
+      "$root/laptop/system/sleep/sleep-stats" "$1" suspend
+  }
+  printf '40000000\n' >"$supplies/BAT0/energy_now"
+  printf '1000.00 0\n' >"$test_root/sleep-uptime"
+  hook pre
+  printf '39000000\n' >"$supplies/BAT0/energy_now"
+  printf '4600.00 0\n' >"$test_root/sleep-uptime"
+  hook post
+  grep -qxF $'delta_pct\t2.0' "$run_dir/last-sleep" || fail 'sleep-stats did not record a 2% drain'
+  grep -qxF $'drain_w\t1.0' "$run_dir/last-sleep" || fail 'sleep-stats did not record a 1 W drain rate'
+  [[ $(wc -l <"$state_dir/sleep-history.tsv") == 1 ]] || fail 'sleep-stats did not append to the history'
+  viewer=$(ARCH_SETUP_SLEEP_RUN_DIR="$run_dir" ARCH_SETUP_SLEEP_STATE_DIR="$state_dir" \
+    "$root/laptop/dotfiles/laptop/.local/bin/sleep-stats")
+  [[ $viewer == *'2.0% (1.00 Wh), 2.0%/h, 1.0 W'* ]] || fail 'sleep-stats viewer did not show the drain'
+)
+
+test_usage_selection_order() (
+  source "$root/scripts/lib/common.sh"
+  source "$root/scripts/lib/profile.sh"
+  export XDG_STATE_HOME="$test_root/usage-state"
+
+  select_usage "" </dev/null
+  [[ $SETUP_USAGE == home ]] || fail 'non-interactive setup did not default to home use'
+
+  SETUP_PROFILE=desktop SETUP_USAGE=work
+  save_profile
+  select_usage "" </dev/null
+  [[ $SETUP_USAGE == work ]] || fail 'saved usage did not override the default'
+
+  select_usage home </dev/null
+  [[ $SETUP_USAGE == home ]] || fail '--usage did not override the saved usage'
+
+  if (select_usage play </dev/null >/dev/null 2>&1); then
+    fail 'an unknown usage was accepted'
+  fi
+)
+
+test_work_skips_home_packages() (
+  source "$root/scripts/lib/common.sh"
+  source "$root/scripts/lib/packages.sh"
+  SETUP_ROOT=$root
+  SETUP_USAGE=work
+  command_log="$test_root/work-install-commands"
+
+  command_exists() { [[ $1 == yay ]]; }
+  pacman-conf() { printf '%s\n' core extra; }
+  pacman() { return 1; }
+  sudo() { printf '%s\n' "$*" >>"$command_log"; }
+  yay() { printf 'yay %s\n' "$*" >>"$command_log"; }
+  install_packages >/dev/null
+
+  grep -qE '^pacman -Syu .* hyprland( |$)' "$command_log" || fail 'work install lost the base packages'
+  for package in steam lutris wine-staging mangohud transmission-gtk yt-dlp; do
+    grep -qE "^pacman -Syu .* $package( |\$)" "$command_log" && fail "work install included $package"
+  done
+  grep -qE '^yay .* (protonplus|xpadneo-dkms|jdownloader2)( |$)' "$command_log" && fail 'work install included home AUR packages'
+  grep -q multilib "$command_log" && fail 'work install enabled the multilib repository'
+  grep -qE '^yay .* localsend-bin( |$)' "$command_log" || fail 'work install lost LocalSend'
+  grep -qE '^yay .* cloudflare-warp-bin( |$)' "$command_log" || fail 'work install lost Cloudflare WARP'
 )
 
 test_desktop_power_lock_uses_independent_scope() (
@@ -821,6 +1095,14 @@ test_wallpaper_select_previews_and_applies_safely
 test_weather_status_uses_rich_cached_conditions
 test_weather_location_searches_and_selects_coordinates
 test_idle_suspend_is_laptop_only
+test_profile_selection_order
+test_usage_selection_order
+test_work_skips_home_packages
+test_battery_monitor_warns_like_omarchy
+test_battery_limit_uses_upower
+test_wifi_powersave_only_on_verified_radios
+test_clamshell_follows_lid_and_displays
+test_sleep_stats_records_drain
 test_desktop_power_lock_uses_independent_scope
 test_idle_brightness_never_increases_and_restores
 test_storage_status_reports_separate_filesystems_and_swap
