@@ -952,6 +952,21 @@ test_dotfile_setup_preserves_personal_mako_config() (
   grep -qxF 'personal Mako config' "$test_home/.config/mako/config" || fail 'personal Mako config was removed during migration'
 )
 
+test_dotfile_setup_backs_up_stale_home_link() (
+  # Machines set up before home/ existed have MangoHud linked from the removed
+  # dotfiles/mangohud package; Stow refuses to replace that link.
+  test_home="$test_root/stale-home-link-home"
+  mock_bin="$test_root/stale-home-link-bin"
+  mkdir -p "$test_home/.config/MangoHud" "$mock_bin"
+  ln -s "$root/dotfiles/mangohud/.config/MangoHud/MangoHud.conf" "$test_home/.config/MangoHud/MangoHud.conf"
+  printf '#!/bin/bash\nexit 0\n' >"$mock_bin/stow"
+  printf '#!/bin/bash\nexit 1\n' >"$mock_bin/pgrep"
+  chmod +x "$mock_bin/stow" "$mock_bin/pgrep"
+
+  HOME=$test_home SETUP_USAGE=home PATH="$mock_bin:$PATH" "$root/scripts/configure-dotfiles.sh"
+  [[ ! -L $test_home/.config/MangoHud/MangoHud.conf ]] || fail 'stale MangoHud link was not moved aside before stowing home dotfiles'
+)
+
 test_dotfile_setup_restarts_running_hypridle() (
   test_home="$test_root/hypridle-restart-home"
   mock_bin="$test_root/hypridle-restart-bin"
@@ -1111,6 +1126,7 @@ test_power_profile_cycle_sets_next_profile_and_notifies
 test_dotfile_setup_links_wallpapers_and_backs_up_conflicts
 test_dotfile_setup_migrates_running_mako_to_swaync
 test_dotfile_setup_preserves_personal_mako_config
+test_dotfile_setup_backs_up_stale_home_link
 test_dotfile_setup_restarts_running_hypridle
 test_desktop_firmware_check_refreshes_then_lists_updates
 test_desktop_firmware_rejects_unknown_action

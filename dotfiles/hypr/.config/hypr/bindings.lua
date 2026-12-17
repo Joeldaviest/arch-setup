@@ -35,6 +35,7 @@ hl.bind("SUPER + ALT + S", hl.dsp.exec_cmd("desktop-screenrecord"), { descriptio
 hl.bind("SUPER + W", hl.dsp.exec_cmd("wallpaper-select"), { description = "Select wallpaper" })
 hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd("reminder show"), { description = "Show reminders" })
 hl.bind("SUPER + SHIFT + R", hl.dsp.exec_cmd("uwsm-app -- alacritty --class TUI.reminder -o window.dimensions.columns=50 -o window.dimensions.lines=8 -e reminder-set"), { description = "Set reminder" })
+hl.bind("SUPER + ALT + N", hl.dsp.exec_cmd("uwsm-app -- alacritty --class TUI.float -e sh -c 'mkdir -p ~/Documents/notes && nano +999999 ~/Documents/notes/notes.md'"), { description = "Quick note" })
 hl.bind("SUPER + SHIFT + CTRL + R", hl.dsp.exec_cmd("reminder clear"), { description = "Clear reminders" })
 hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("desktop-audio"), { description = "Audio controls" })
 hl.bind("SUPER + SHIFT + B", hl.dsp.exec_cmd("desktop-bluetooth"), { description = "Bluetooth controls" })

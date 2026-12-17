@@ -46,10 +46,12 @@ remove_legacy_helper_link() {
 remove_legacy_helper_link webapp-launch
 remove_legacy_helper_link gmail-handler
 
+# backup_conflicts <stow-dir> <package>: move aside anything Stow would refuse
+# to replace, including stale links into packages that moved in this repo.
 backup_conflicts() {
-  local package=$1 source_file relative target backup
+  local stow_dir=$1 package=$2 source_file relative target backup
   while IFS= read -r -d '' source_file; do
-    relative=${source_file#"$SETUP_ROOT/dotfiles/$package/"}
+    relative=${source_file#"$stow_dir/$package/"}
     target="$HOME/$relative"
     local parent="$HOME" component
     IFS=/ read -ra components <<<"$(dirname "$relative")"
@@ -70,13 +72,13 @@ backup_conflicts() {
     mkdir -p "$(dirname "$backup")"
     mv "$target" "$backup"
     note "Backed up $target"
-  done < <(find "$SETUP_ROOT/dotfiles/$package" -type f -print0)
+  done < <(find "$stow_dir/$package" -type f -print0)
 }
 
 note "Backing up dotfile conflicts"
 for package_dir in "$SETUP_ROOT"/dotfiles/*; do
   package=$(basename "$package_dir")
-  backup_conflicts "$package"
+  backup_conflicts "$SETUP_ROOT/dotfiles" "$package"
 done
 
 obsolete_hypr_files=(
@@ -112,6 +114,7 @@ done
 case ${SETUP_PROFILE:-} in
   laptop)
     note "Linking laptop profile dotfiles"
+    backup_conflicts "$SETUP_ROOT/laptop/dotfiles" laptop
     stow --no-folding --restow --dir="$SETUP_ROOT/laptop/dotfiles" --target="$HOME" laptop
     ;;
   desktop)
@@ -123,6 +126,7 @@ esac
 case ${SETUP_USAGE:-} in
   home)
     note "Linking home use dotfiles"
+    backup_conflicts "$SETUP_ROOT/home/dotfiles" home
     stow --no-folding --restow --dir="$SETUP_ROOT/home/dotfiles" --target="$HOME" home
     ;;
   work)

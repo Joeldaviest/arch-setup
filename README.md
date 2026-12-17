@@ -216,6 +216,39 @@ coordinates under `~/.config/weather-status/`, so unusual ISP routing does not
 affect a selected location. Successful responses are cached for 15 minutes and
 remain available when a refresh temporarily fails.
 
+## opencode
+
+`opencode` is installed from the official repositories, and its config is in
+`dotfiles/opencode`. It uses Claude through your Claude subscription, via
+opencode's Claude Agent provider, which runs the local Claude Code login. Set
+it up once:
+
+```bash
+claude auth login
+opencode auth login claude-agent   # or /connect > Claude Agent in the TUI
+```
+
+`o` is a shell alias for `opencode`. Agents (`shift+tab` cycles them; each
+switches to its own model):
+
+| Agent | Model | What it does |
+| --- | --- | --- |
+| `build` (default) | Sonnet, medium | Normal coding with full tool access. |
+| `opusplan-high` | Opus, high | Plans read-only and saves the plan to `~/.opencode/plan/`. |
+| `opusplan-med` | Opus, medium | The same, at lower effort. |
+| `discuss` | Opus, high | Read-only discussion. No edits; shell commands ask first. |
+| `executor` (subagent) | Sonnet, medium | Implements an approved plan. |
+
+After a plan, either reply "approved" so the planner hands it to `executor`
+(fresh context, Sonnet), or press `shift+tab` to `build` to implement it in the
+same session (full context, Sonnet). `/opusplan-high <task>`,
+`/opusplan-med <task>` and `/discuss <topic>` start a mode directly.
+`ctrl+t` cycles the effort of the current model. The built-in `plan` agent is
+disabled. Project rules come from both `AGENTS.md` and `CLAUDE.md`.
+
+After changing agents, run `opencode service restart`: the background server
+keeps the config it started with.
+
 ## Windows VM
 
 `windows-vm` runs Windows in a Docker container (`dockurr/windows`, KVM-accelerated

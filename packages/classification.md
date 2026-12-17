@@ -21,6 +21,7 @@ Notable package sources and decisions:
 | SwayOSD                      | official `swayosd`                                                  |
 | VSCodium                     | AUR `vscodium-bin`                                                  |
 | Claude Code                  | Anthropic native installer (`https://claude.ai/install.sh`)         |
+| opencode                     | official `opencode`; Claude through the Claude Agent provider       |
 | Waybar media display         | AUR `waybar-module-music-git`                                       |
 | Limine/Snapper recovery base | official `limine`, `snapper`, `snap-pac`, and `btrfs-progs`         |
 | Plymouth                     | outside repository scope                                            |

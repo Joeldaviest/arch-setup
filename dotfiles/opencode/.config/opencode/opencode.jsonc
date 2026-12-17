@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Claude through the local Claude Code login (Claude Agent provider).
+  "model": "claude-agent/sonnet#medium",
+  // opencode reads AGENTS.md and only falls back to CLAUDE.md when AGENTS.md
+  // is missing; listing CLAUDE.md here loads it alongside AGENTS.md.
+  "instructions": ["CLAUDE.md"],
+  "agents": {
+    // An agent's model applies when you switch to it, so leaving plan mode for
+    // build drops back to Sonnet. Without a model, build keeps the session's.
+    "build": { "model": "claude-agent/sonnet#medium" },
+    // opusplan-high and opusplan-med replace the built-in plan agent.
+    "plan": { "disabled": true }
+  }
+}

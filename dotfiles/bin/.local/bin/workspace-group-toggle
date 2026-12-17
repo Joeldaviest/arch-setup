@@ -2,15 +2,16 @@
 # i3-style "layout tabbed" for the whole workspace: fold every tiled window
 # on the active workspace into one group, or dissolve it back apart.
 #
-# Batches every dispatch into a single hyprctl call rather than firing
-# separate hyprctl processes per dispatch, which can race/reorder. Running
+# Uses Lua dispatch syntax (Hyprland 0.5x+ lua config). Running
 # moveintogroup for all 4 directions against every window, twice, is what
 # reliably converges on one group regardless of the current split layout —
 # approach taken from https://gist.github.com/Atrate/b08c5b67172abafa5e7286f4a952ca4d
 set -euo pipefail
 
+d() { hyprctl dispatch "$1" >/dev/null; }
+
 if hyprctl -j activewindow | jq -e '.grouped | length > 0' >/dev/null; then
-  hyprctl dispatch togglegroup
+  d 'hl.dsp.group.toggle()'
   exit 0
 fi
 
@@ -22,9 +23,11 @@ mapfile -t addresses < <(hyprctl clients -j | jq -r --argjson ws "$workspace" \
 
 orig=$(hyprctl activewindow -j | jq -r '.address')
 
-merge_pass=""
-for address in "${addresses[@]}"; do
-  merge_pass+="dispatch focuswindow address:$address; dispatch moveintogroup l; dispatch moveintogroup r; dispatch moveintogroup u; dispatch moveintogroup d;"
+d 'hl.dsp.group.toggle()'
+for _ in 1 2; do
+  for address in "${addresses[@]}"; do
+    d "hl.dsp.focus({ window = \"address:$address\" })"
+    for dir in l r u d; do d "hl.dsp.window.move({ into_group = \"$dir\" })"; done
+  done
 done
-
-hyprctl --batch "dispatch togglegroup; $merge_pass$merge_pass dispatch focuswindow address:$orig"
+d "hl.dsp.focus({ window = \"address:$orig\" })"

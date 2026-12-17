@@ -20,6 +20,7 @@ pacman-contrib
 reflector
 
 alacritty
+nano
 hyprland
 hypridle
 hyprlock
@@ -96,6 +97,7 @@ zsh
 zsh-completions
 bash-completion
 tmux
+opencode
 btop
 bat
 fzf
