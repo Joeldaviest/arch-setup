@@ -120,6 +120,7 @@ github-cli
 uv
 docker
 docker-compose
+docker-buildx
 freerdp
 zram-generator
 fprintd
