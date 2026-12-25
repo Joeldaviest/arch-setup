@@ -140,8 +140,7 @@ if pgrep -x swaync >/dev/null 2>&1; then
   swaync-client --reload-css || true
 elif [[ -n ${WAYLAND_DISPLAY:-} ]]; then
   note "Starting SwayNC for the current Wayland session"
-  setsid uwsm-app -- swaync >/dev/null 2>&1 &
-  disown
+  systemctl --user start swaync.service || true
 fi
 
 if pgrep -x hypridle >/dev/null 2>&1; then

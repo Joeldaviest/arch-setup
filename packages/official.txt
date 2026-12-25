@@ -51,6 +51,7 @@ pipewire-alsa
 pipewire-jack
 pipewire-pulse
 wireplumber
+rtkit
 wiremix
 alsa-utils
 pamixer
@@ -144,6 +145,7 @@ ufw
 parted
 pciutils
 usbutils
+dmidecode
 libnotify
 
 # Graphics and scheduling (gaming packages live in home/packages.txt)

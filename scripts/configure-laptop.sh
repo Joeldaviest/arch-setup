@@ -56,19 +56,6 @@ else
   note "No fingerprint reader found; skipping fingerprint authentication"
 fi
 
-regdom_file=/etc/conf.d/wireless-regdom
-if [[ -f $regdom_file ]] && ! grep -q '^WIRELESS_REGDOM=' "$regdom_file"; then
-  timezone=$(readlink -f /etc/localtime 2>/dev/null || true)
-  timezone=${timezone#/usr/share/zoneinfo/}
-  country=$(awk -v tz="$timezone" '$3 == tz { print $1; exit }' /usr/share/zoneinfo/zone.tab 2>/dev/null || true)
-  if [[ $country =~ ^[A-Z]{2}$ ]]; then
-    note "Setting Wi-Fi regulatory domain to $country"
-    printf 'WIRELESS_REGDOM="%s"\n' "$country" | sudo tee -a "$regdom_file" >/dev/null
-  else
-    note "Could not derive a Wi-Fi regulatory domain from timezone '$timezone'"
-  fi
-fi
-
 "$SETUP_ROOT/laptop/hibernation.sh"
 
 # Model-specific fixes, keyed on the tags scripts/lib/hardware.sh detected.

@@ -916,11 +916,14 @@ test_dotfile_setup_migrates_running_mako_to_swaync() (
     'printf "setsid %s\\n" "$*" >>"$MIGRATION_COMMAND_LOG"' >"$mock_bin/setsid"
   printf '%s\n' \
     '#!/bin/bash' \
+    'printf "systemctl %s\\n" "$*" >>"$MIGRATION_COMMAND_LOG"' >"$mock_bin/systemctl"
+  printf '%s\n' \
+    '#!/bin/bash' \
     'case $1 in' \
     '  query) exit 0 ;;' \
     '  img) printf "awww %s\\n" "$*" >>"$MIGRATION_COMMAND_LOG" ;;' \
     'esac' >"$mock_bin/awww"
-  chmod +x "$mock_bin/stow" "$mock_bin/pgrep" "$mock_bin/pkill" "$mock_bin/setsid" "$mock_bin/awww"
+  chmod +x "$mock_bin/stow" "$mock_bin/pgrep" "$mock_bin/pkill" "$mock_bin/setsid" "$mock_bin/systemctl" "$mock_bin/awww"
 
   HOME=$test_home \
     WAYLAND_DISPLAY=wayland-test \
@@ -930,7 +933,7 @@ test_dotfile_setup_migrates_running_mako_to_swaync() (
 
   [[ ! -L $test_home/.config/mako/config ]] || fail 'legacy managed Mako link survived migration'
   grep -qxF 'pkill -x mako' "$command_log" || fail 'running Mako was not stopped during migration'
-  grep -qxF 'setsid uwsm-app -- swaync' "$command_log" || fail 'SwayNC was not started after stopping Mako'
+  grep -qxF 'systemctl --user start swaync.service' "$command_log" || fail 'SwayNC was not started after stopping Mako'
   grep -qF 'awww img --resize crop --transition-type fade --transition-duration 0.7 --transition-fps 60 ' "$command_log" || \
     fail 'live upgrade did not apply a wallpaper through awww'
   awww_line=$(grep -nF 'awww img ' "$command_log" | cut -d: -f1)

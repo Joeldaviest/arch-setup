@@ -130,6 +130,31 @@ if ! grep -q '^CreateRemotePrinters Yes' /etc/cups/cups-browsed.conf; then
   printf '%s\n' 'CreateRemotePrinters Yes' | sudo tee -a /etc/cups/cups-browsed.conf >/dev/null
 fi
 
+regdom_file=/etc/conf.d/wireless-regdom
+if [[ -f $regdom_file ]] && ! grep -q '^WIRELESS_REGDOM=' "$regdom_file"; then
+  timezone=$(readlink -f /etc/localtime 2>/dev/null || true)
+  timezone=${timezone#/usr/share/zoneinfo/}
+  # zone.tab lists canonical names only; resolve aliases such as Asia/Calcutta.
+  canonical=$(awk -v tz="$timezone" '$1 == "L" && $3 == tz { print $2; exit }' /usr/share/zoneinfo/tzdata.zi 2>/dev/null || true)
+  timezone=${canonical:-$timezone}
+  country=$(awk -v tz="$timezone" '$3 == tz { print $1; exit }' /usr/share/zoneinfo/zone.tab 2>/dev/null || true)
+  if [[ $country =~ ^[A-Z]{2}$ ]]; then
+    note "Setting Wi-Fi regulatory domain to $country"
+    printf 'WIRELESS_REGDOM="%s"\n' "$country" | sudo tee -a "$regdom_file" >/dev/null
+  else
+    note "Could not derive a Wi-Fi regulatory domain from timezone '$timezone'"
+  fi
+fi
+
+# systemd can only initialize NvPCRs from a systemd-based initramfs. With the
+# udev hook these units fail on every boot, so mask them.
+nvpcr_units=(systemd-tpm2-setup-early.service systemd-pcrproduct.service systemd-pcrlogin@.service)
+if grep -qE '^HOOKS=\(.*\budev\b' /etc/mkinitcpio.conf 2>/dev/null; then
+  sudo systemctl mask "${nvpcr_units[@]}"
+else
+  sudo systemctl unmask "${nvpcr_units[@]}"
+fi
+
 if grep -qi nvidia <<<"${HARDWARE_SUMMARY:-}"; then
   note "NVIDIA detected; installed driver configuration without changing initramfs"
 fi

@@ -246,7 +246,11 @@ if grep -qxF 'mise' "$root/packages/official.txt" || grep -RqsE '\bmise\b' "$roo
   echo 'Mise remains active in the managed setup' >&2
   exit 1
 fi
-grep -qF 'uwsm-app -- swaync' "$root/dotfiles/hypr/.config/hypr/autostart.lua"
+grep -qF 'systemctl --user start swaync.service' "$root/dotfiles/hypr/.config/hypr/autostart.lua"
+if grep -qF 'uwsm-app -- swaync' "$root/dotfiles/hypr/.config/hypr/autostart.lua"; then
+  echo 'SwayNC must start only through its user service' >&2
+  exit 1
+fi
 if grep -qF 'uwsm-app -- mako' "$root/dotfiles/hypr/.config/hypr/autostart.lua"; then
   echo 'Mako must not remain in Hyprland autostart' >&2
   exit 1
